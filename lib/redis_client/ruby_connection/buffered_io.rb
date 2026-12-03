@@ -179,6 +179,31 @@ class RedisClient
         int
       end
 
+      def read_integer
+        buffer = @buffer
+        offset = @offset
+        negative = false
+        if buffer.getbyte(offset) == 45 # "-".ord
+          negative = true
+          offset += 1
+        end
+        start = offset
+        int = 0
+        while (chr = buffer.getbyte(offset))
+          break if chr == 13 # "\r".ord
+          return Integer(gets_chomp, 10) if chr < 48 || chr > 57
+
+          int = (int * 10) + (chr - 48)
+          offset += 1
+        end
+        if chr.nil? || offset == start || buffer.getbyte(offset + 1) != 10 # "\n".ord
+          return Integer(gets_chomp, 10)
+        end
+
+        @offset = offset + EOL_SIZE
+        negative ? -int : int
+      end
+
       private
 
       def ensure_remaining(bytes)

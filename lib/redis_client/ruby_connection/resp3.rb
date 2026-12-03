@@ -172,7 +172,7 @@ class RedisClient
       elsif type == 61 # '='.ord
         parse_verbatim_string(io)
       elsif type == 40 # '('.ord
-        parse_integer(io)
+        parse_big_integer(io)
       elsif type.nil?
         raise SyntaxError, "Unexpected end of stream"
       else
@@ -239,7 +239,11 @@ class RedisClient
     end
 
     def parse_integer(io)
-      Integer(io.gets_chomp)
+      io.read_integer
+    end
+
+    def parse_big_integer(io)
+      Integer(io.gets_chomp, 10)
     end
 
     def parse_double(io)
