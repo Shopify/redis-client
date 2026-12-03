@@ -6,6 +6,52 @@ class RedisClient
 
     if Symbol.method_defined?(:name)
       def generate(args, kwargs = nil)
+        # Fast path for the common case: a flat Array of strings, symbols, and numbers.
+        if args.is_a?(Array)
+          size = args.size
+          command = Array.new(size)
+          index = 0
+          while index < size
+            arg = args[index]
+            if arg.is_a?(String)
+              command[index] = arg
+            elsif arg.is_a?(Symbol)
+              command[index] = arg.name
+            elsif arg.is_a?(Integer) || arg.is_a?(Float)
+              command[index] = arg.to_s
+            else
+              break
+            end
+            index += 1
+          end
+
+          if index == size
+            if kwargs && !kwargs.empty?
+              kwargs.each do |key, value|
+                if value
+                  if value == true
+                    command << key.name
+                  elsif value.is_a?(String)
+                    command << key.name << value
+                  elsif value.is_a?(Symbol)
+                    command << key.name << value.name
+                  elsif value.is_a?(Integer) || value.is_a?(Float)
+                    command << key.name << value.to_s
+                  else
+                    raise TypeError, "Unsupported command argument type: #{value.class}"
+                  end
+                end
+              end
+            end
+
+            if command.empty?
+              raise ArgumentError, "can't issue an empty redis command"
+            end
+
+            return command
+          end
+        end
+
         command = args.flat_map do |element|
           case element
           when Hash

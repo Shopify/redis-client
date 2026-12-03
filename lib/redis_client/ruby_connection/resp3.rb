@@ -18,8 +18,66 @@ class RedisClient
     }.freeze
     INTEGER_RANGE = ((((2**64) / 2) * -1)..(((2**64) / 2) - 1)).freeze
 
-    def dump(command, buffer = nil)
-      buffer ||= new_buffer
+    BULK_HEADERS = Array.new(1024) { |i| "$#{i}\r\n".b.freeze }.freeze
+    ARRAY_HEADERS = Array.new(256) { |i| "*#{i}\r\n".b.freeze }.freeze
+    private_constant :BULK_HEADERS, :ARRAY_HEADERS
+
+    if String.method_defined?(:append_as_bytes) # Ruby 3.4+
+      def dump(command, buffer = nil)
+        buffer ||= new_buffer
+        if command.is_a?(Array)
+          start = buffer.bytesize
+          size = command.size
+          buffer.append_as_bytes(ARRAY_HEADERS[size] || "*#{size}\r\n")
+          index = 0
+          while index < size
+            element = command[index]
+            if element.is_a?(String)
+              bytesize = element.bytesize
+              buffer.append_as_bytes(BULK_HEADERS[bytesize] || "$#{bytesize}\r\n", element, EOL)
+            elsif element.is_a?(Hash) || element.is_a?(Array) || element.respond_to?(:to_ary)
+              buffer.bytesplice(start, buffer.bytesize - start, "")
+              return dump_flattened(command, buffer)
+            else
+              dump_any(element, buffer)
+            end
+            index += 1
+          end
+          buffer
+        else
+          dump_flattened(command, buffer)
+        end
+      end
+    else
+      def dump(command, buffer = nil)
+        buffer ||= new_buffer
+        if command.is_a?(Array)
+          start = buffer.bytesize
+          size = command.size
+          buffer << (ARRAY_HEADERS[size] || "*#{size}\r\n")
+          index = 0
+          while index < size
+            element = command[index]
+            if element.is_a?(String)
+              bytesize = element.bytesize
+              element = element.b unless element.ascii_only?
+              buffer << (BULK_HEADERS[bytesize] || "$#{bytesize}\r\n") << element << EOL
+            elsif element.is_a?(Hash) || element.is_a?(Array) || element.respond_to?(:to_ary)
+              buffer.replace(buffer.byteslice(0, start))
+              return dump_flattened(command, buffer)
+            else
+              dump_any(element, buffer)
+            end
+            index += 1
+          end
+          buffer
+        else
+          dump_flattened(command, buffer)
+        end
+      end
+    end
+
+    def dump_flattened(command, buffer)
       command = command.flat_map do |element|
         case element
         when Hash
@@ -52,7 +110,8 @@ class RedisClient
     end
 
     def dump_array(array, buffer)
-      buffer << '*' << array.size.to_s << EOL
+      size = array.size
+      buffer << (ARRAY_HEADERS[size] || "*#{size}\r\n")
       array.each do |item|
         dump_any(item, buffer)
       end
@@ -63,9 +122,17 @@ class RedisClient
       dump_string(numeric.to_s, buffer)
     end
 
-    def dump_string(string, buffer)
-      string = string.b unless string.ascii_only?
-      buffer << '$' << string.bytesize.to_s << EOL << string << EOL
+    if String.method_defined?(:append_as_bytes) # Ruby 3.4+
+      def dump_string(string, buffer)
+        bytesize = string.bytesize
+        buffer.append_as_bytes(BULK_HEADERS[bytesize] || "$#{bytesize}\r\n", string, EOL)
+      end
+    else
+      def dump_string(string, buffer)
+        bytesize = string.bytesize
+        string = string.b unless string.ascii_only?
+        buffer << (BULK_HEADERS[bytesize] || "$#{bytesize}\r\n") << string << EOL
+      end
     end
 
     if Symbol.method_defined?(:name)
